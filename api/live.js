@@ -1,4 +1,5 @@
 import { getUSGS, getUSACE, getWeather, getNpsAlerts, latestUSGS, seriesUSGS } from '../lib/sources.js';
+import { MEADOW_CONFLUENCE_MILE } from '../lib/geometry.js';
 import { localDateParts, isIsoOnLocalDate, isReleaseDate, isFestDate, nextRelease } from '../lib/schedule.js';
 import { detectReleaseOnset, recentObservations, freshness, classifyFlow, waveForecast, pointState, conditionsIndex, meadowTravelMinutes, lagAlignedObservation } from '../lib/engine.js';
 import { buildPersonaDecisions } from '../lib/personas.js';
@@ -19,8 +20,8 @@ export default async function handler(req, res) {
   const local = localDateParts(now);
 
   const settled = await Promise.allSettled([
-    withinBudget(getUSGS(),'USGS'),
-    withinBudget(getUSACE(),'USACE',USACE_SOURCE_BUDGET_MS),
+    withinBudget(getUSGS(now),'USGS',8500),
+    withinBudget(getUSACE(now),'USACE',USACE_SOURCE_BUDGET_MS),
     withinBudget(getWeather(),'NWS'),
     withinBudget(getNpsAlerts(),'NPS')
   ]);
@@ -46,7 +47,7 @@ export default async function handler(req, res) {
   const usaceFresh = hasUsaceOutflow && usaceObservedFreshness && !usaceObservedFreshness.stale;
   const usaceUnstamped = hasUsaceOutflow && !usace?.outflowObservedAt;
   const actualReleaseSignal = usaceFresh && usace.outflowCfs >= 2000;
-  const stageReleaseSignal = isIsoOnLocalDate(onset.onset, local.date);
+  const stageReleaseSignal = Boolean(tailStage && !freshness(tailStage.time,now).stale && isIsoOnLocalDate(onset.onset, local.date));
   const confirmed = actualReleaseSignal || (scheduled && stageReleaseSignal);
 
   let status = 'BETWEEN RELEASES';
@@ -70,26 +71,31 @@ export default async function handler(req, res) {
   const meadowAligned = Number.isFinite(meadowLagMinutes) ? lagAlignedObservation(meadowSeries, now, meadowLagMinutes) : null;
   const meadowUsable = meadowAligned && meadowFresh && !meadowFresh.stale && meadowAligned.alignmentDeltaMinutes <= 30;
   const meadowContribution = meadowUsable ? meadowAligned.value : null;
-  const postMeadow = Number.isFinite(effectiveUpper) && Number.isFinite(meadowContribution) ? effectiveUpper + meadowContribution : effectiveUpper;
+  const postMeadow = Number.isFinite(effectiveUpper) && Number.isFinite(meadowContribution) ? effectiveUpper + meadowContribution : null;
   const flowClass = classifyFlow(postMeadow);
 
   let confidence = 35;
   if (usaceFresh) confidence += 25;
   if (tailStage && !freshness(tailStage.time,now).stale) confidence += 18;
   if (belvaFlow && !freshness(belvaFlow.time,now).stale) confidence += 12;
-  if (weather) confidence += 5;
+  if (weather?.periods?.length) confidence += 5;
   confidence = Math.min(95, confidence);
 
-  const wave = confirmed && stageReleaseSignal ? waveForecast(onset.onset, effectiveUpper || 2800, meadowUsable ? meadowContribution : 0).map(p=>({ ...p, state:pointState(now.toISOString(),p) })) : [];
+  const wave = confirmed && stageReleaseSignal ? waveForecast(onset.onset, effectiveUpper ?? 2800, meadowUsable ? meadowContribution : 0)
+    .filter(p=>meadowUsable || p.riverMile < MEADOW_CONFLUENCE_MILE).map(p=>({ ...p, state:pointState(now.toISOString(),p) })) : [];
   const nextWave = wave.find(p => ['FORECAST','APPROACHING','HERE NOW'].includes(p.state) && p.id !== 'dam') || null;
-  const activeWarnings = weather?.alerts?.filter(a=>/warning/i.test(a.event||'')).length || 0;
+  const activeWarnings = weather?.alertsAvailable ? weather.alerts.filter(a=>/warning/i.test(a.event||'')).length : null;
   const accessAlert = (nps?.alerts||[]).some(a=>/closure|closed|access/i.test(`${a.title} ${a.category}`));
   const score = conditionsIndex({ releaseConfirmed:confirmed, effectiveCfs:postMeadow, weather, activeWarnings, dataConfidence:confidence, accessAlert });
 
-  const firstBelva = seriesUSGS(parsed,'03192000','00060')[0];
-  const changeBelva = belvaFlow && firstBelva ? belvaFlow.value - firstBelva.value : null;
-  const firstTail = tailSeries[0];
-  const changeTail = tailStage && firstTail ? tailStage.value - firstTail.value : null;
+  function dayChange(series) {
+    if (series.length < 2) return null;
+    const last = series.at(-1);
+    if (Date.parse(last.time) - Date.parse(series[0].time) < 23 * 3600000) return null;
+    return last.value - series[0].value;
+  }
+  const changeBelva = dayChange(seriesUSGS(parsed,'03192000','00060'));
+  const changeTail = dayChange(tailSeries);
 
   const seasonNotice={
     sourceDate:'2026-08-24',

@@ -187,7 +187,7 @@ function renderPlanning(){
   $('planningConfidence').textContent=p?.timingConfidence==='LIVE OBSERVATION'?'Live onset evidence available':'Schedule only · start time not inferred';
 }
 
-function snapshotFor(data){return {at:data.generatedAt,status:data.release?.status,flow:data.river?.effectivePostMeadowCfs,pulse:data.nextWave?.name||null,warnings:data.conditions?.activeWarnings||0,confidence:data.conditions?.confidence||null};}
+function snapshotFor(data){return {at:data.generatedAt,status:data.release?.status,flow:data.river?.effectivePostMeadowCfs,pulse:data.nextWave?.name||null,warnings:data.conditions?.activeWarnings??null,confidence:data.conditions?.confidence||null};}
 function ageText(ms){const mins=Math.round(ms/60000);if(mins<60)return `${mins} min ago`;const h=Math.round(mins/60);if(h<36)return `${h} hr ago`;return `${Math.round(h/24)} d ago`;}
 function renderSinceLast(data){
   if(storedVisit)return;
@@ -200,7 +200,8 @@ function renderSinceLast(data){
       const f0=finiteNumber(priorVisit.flow),f1=finiteNumber(data.river.effectivePostMeadowCfs);
       if(f0!==null&&f1!==null&&Math.abs(f1-f0)>=50)changes.push(`Effective flow ${f1-f0>=0?'+':''}${Math.round(f1-f0).toLocaleString()} CFS`);
       const pulse=data.nextWave?.name||null;if(priorVisit.pulse&&pulse&&priorVisit.pulse!==pulse)changes.push(`Pulse advanced: ${priorVisit.pulse} → ${pulse}`);
-      if(Number(priorVisit.warnings)!==Number(data.conditions.activeWarnings))changes.push(`NWS warnings ${priorVisit.warnings||0} → ${data.conditions.activeWarnings||0}`);
+      if(data.conditions.activeWarnings==null)changes.push('NWS warning status is unavailable.');
+      else if(priorVisit.warnings!=null && Number(priorVisit.warnings)!==Number(data.conditions.activeWarnings))changes.push(`NWS warnings ${priorVisit.warnings||0} → ${data.conditions.activeWarnings||0}`);
       const c0=finiteNumber(priorVisit.confidence),c1=finiteNumber(data.conditions.confidence);if(c0!==null&&c1!==null&&Math.abs(c1-c0)>=5)changes.push(`Confidence ${c1-c0>=0?'+':''}${Math.round(c1-c0)} points`);
       $('sinceLastPanel').hidden=false;
       $('sinceLastHeadline').textContent=changes.length?`Changed since ${ageText(age)}`:`No major change since ${ageText(age)}`;
@@ -219,8 +220,10 @@ function render(data) {
   $('releaseStatus').textContent=data.release.status;
   $('releaseDetail').textContent=data.release.statusDetail;
   $('statusDot').className='status-dot '+(data.release.confirmed?'live':data.release.scheduled?'pending':'');
-  $('effectiveFlow').textContent=Number.isFinite(data.river.effectivePostMeadowCfs)?`${Math.round(data.river.effectivePostMeadowCfs).toLocaleString()} CFS`:'—';
-  $('flowLabel').textContent=(data.river.effectiveEstimated?'Estimated · ':'')+(data.river.flowClass?.label||'Flow unavailable')+' · below Meadow confluence';
+  const upperOnly = !Number.isFinite(data.river.effectivePostMeadowCfs) && Number.isFinite(data.river.effectiveUpperCfs);
+  $('flowScope').textContent=upperOnly?'Upper Gauley flow':'Effective flow below Meadow';
+  $('effectiveFlow').textContent=fmtNum(upperOnly?data.river.effectiveUpperCfs:data.river.effectivePostMeadowCfs, ' CFS');
+  $('flowLabel').textContent=(data.river.effectiveEstimated?'Estimated · ':'')+(upperOnly?'Below Meadow unavailable':(data.river.flowClass?.label||'Flow unavailable')+' · below Meadow confluence');
   const p=currentWavePoint();
   $('pulseNow').textContent=p ? p.name : (data.release.scheduled ? 'Waiting for onset' : 'No live pulse');
   $('pulseEta').textContent=p ? `${p.state} · ${fmtTime(p.arrivalStart)}–${fmtTime(p.arrivalEnd)}` : 'No rapid/access ETA is created before observed release onset.';
@@ -228,7 +231,7 @@ function render(data) {
   $('freshnessLine').textContent=data.freshness.tailwater ? `Tailwater ${data.freshness.tailwater.label.toLowerCase()}`:'Tailwater source unavailable';
   $('conditionScore').textContent=data.conditions.score;
   $('conditionLabel').textContent=conditionWord(data.conditions.score);
-  $('belvaFlow').textContent=fmtNum(data.river.belvaFlowCfs,' CFS');
+  $('belvaFlow').textContent=fmtNum(data.river.belvaFlowCfs,' CFS')+(data.freshness.belva?.stale?' · '+data.freshness.belva.label.toLowerCase():'');
   $('meadowFlow').textContent=fmtNum(data.river.meadowFlowCfs,' CFS');
   $('tailStage').textContent=Number.isFinite(data.river.tailwaterStageFt)?`${data.river.tailwaterStageFt.toFixed(2)} ft`:'—';
   $('tailRain').textContent=Number.isFinite(data.river.precipitationIn)?`${data.river.precipitationIn.toFixed(2)} in`:'—';
@@ -236,7 +239,7 @@ function render(data) {
   $('weatherText').textContent=data.weather?.shortForecast||'NWS forecast unavailable';
   $('precipChance').textContent=Number.isFinite(data.weather?.precipProbability)?`${data.weather.precipProbability}%`:'—';
   $('wind').textContent=data.weather?.wind||'—';
-  $('warnings').textContent=data.conditions.activeWarnings?`${data.conditions.activeWarnings} active`:'None detected';
+  $('warnings').textContent=data.conditions.activeWarnings==null?'Unavailable':data.conditions.activeWarnings?`${data.conditions.activeWarnings} active`:'None detected';
   $('weatherUpdated').textContent=fmtTime(data.weather?.observedAt);
   const warnings=data.weather?.alerts||[];
   if(warnings.length){$('warningBox').hidden=false;$('warningBox').textContent=warnings.map(x=>x.headline||x.event).join(' · ');}else{$('warningBox').hidden=true;}
@@ -245,15 +248,19 @@ function render(data) {
   $('privateNotice').textContent=data.seasonNotice.privateProperty;
   $('spectatorNote').textContent=data.seasonNotice.spectatorNote||$('spectatorNote').textContent;
   $('npsNoticeLink').href=data.seasonNotice.source;
-  const dc=Number(data.changes.belva24hCfs),ds=Number(data.changes.tailwater24hFt);
+  const dc=finiteNumber(data.changes.belva24hCfs),ds=finiteNumber(data.changes.tailwater24hFt);
   if(Number.isFinite(dc)){
     $('changedHeadline').textContent=`Belva ${dc>=0?'+':''}${Math.round(dc).toLocaleString()} CFS`;
     $('changedText').textContent=`24-hour Belva change. Tailwater stage changed ${Number.isFinite(ds)?`${ds>=0?'+':''}${ds.toFixed(2)} ft`:'by an unavailable amount'}.`;
+  } else {
+    $('changedHeadline').textContent='Belva change unavailable';
+    $('changedText').textContent='There are not enough observations to compare the past 24 hours.';
   }
   $('sourcesList').replaceChildren(...Object.entries(data.sources).map(([k,v])=>{const a=document.createElement('a');a.href=v;a.target='_blank';a.rel='noopener';const n=document.createElement('span');n.textContent=k.toUpperCase();const o=document.createElement('span');o.textContent='Open ↗';a.append(n,o);return a;}));
 
   const onset=data.wave?.length ? data.release?.onset?.onset : null;
   $('timeScrubber').disabled=!onset;$('liveButton').disabled=!onset;
+  if(!onset){scrubMinutes=null;$('scrubTime').textContent='No observed pulse';$('mapDetail').hidden=true;}
   if(onset){const mins=Math.max(0,Math.min(360,Math.round((Date.now()-new Date(onset).getTime())/60000/5)*5));if(scrubMinutes===null)$('timeScrubber').value=mins;}
   renderPersona();renderPlanning();setMapPersona(currentPersona);updatePulseMarker();
   const selected=currentWavePoint();if(selected?.id)showPoint(selected.id);else if(currentPersona==='watch'||currentPersona==='photo')showPoint('dam');
@@ -269,10 +276,34 @@ function renderHistory(){
   $('histNote').textContent=Number.isFinite(pct)?`Modeled effective flow compared with ${history.sampleCount} Belva daily means on modeled release-calendar dates from 2010–2025.`:'Current effective flow is not available for a percentile comparison.';
 }
 
+function showUnavailable(){
+  live=null;
+  scrubMinutes=null;
+  updatePulseMarker();
+  $('mapDetail').hidden=$('sinceLastPanel').hidden=$('warningBox').hidden=true;
+  $('timeScrubber').disabled=$('liveButton').disabled=true;
+  $('statusDot').className='status-dot';
+  $('modeLabel').textContent='Sources unavailable';
+  $('releaseStatus').textContent='LIVE DATA TEMPORARILY UNAVAILABLE';
+  $('releaseDetail').textContent='Refresh to check the gauges or use the agency links below.';
+  for(const id of ['effectiveFlow','flowLabel','pulseNow','pulseEta','confidence','freshnessLine',
+    'conditionScore','conditionLabel','belvaFlow','meadowFlow','tailStage','tailRain','temperature',
+    'precipChance','wind','weatherUpdated','personaVerdict','personaSummary','personaFact1',
+    'personaFact2','personaFact3','releaseMorningWeather','planningConfidence','changedText','scrubTime']){
+    $(id).textContent='—';
+  }
+  $('personaHeadline').textContent='Live guidance unavailable';
+  $('personaNextCheck').textContent='Check again before leaving.';
+  $('changedHeadline').textContent='Belva change unavailable';
+  $('weatherText').textContent='NWS forecast unavailable';
+  $('warnings').textContent='Unavailable';
+  if(history)renderHistory();
+}
+
 async function loadLive(){
   $('refreshButton').disabled=true;$('refreshButton').textContent='Refreshing…';
   try{render(await getJSON('/api/live'));}
-  catch(e){$('releaseStatus').textContent='LIVE DATA TEMPORARILY UNAVAILABLE';$('releaseDetail').textContent='Current source retrieval failed. The schedule, access context and agency source links remain available.';}
+  catch { showUnavailable(); }
   finally{$('refreshButton').disabled=false;$('refreshButton').textContent='Refresh live data';}
 }
 async function loadHistory(){try{history=await getJSON('/api/history');renderHistory();}catch(e){$('histMedian').textContent='Unavailable';}}
