@@ -27,8 +27,7 @@ const app=stripImports(await read('app.js'))
  .replaceAll("getJSON('/api/history')","getJSON('./api/history')");
 let inlined=html
  .replace('<link rel="stylesheet" href="/styles.css" />',`<style>${css}\n${personaCss}</style>`)
- .replace('<script type="module" src="/app.js"></script>',`<script type="module">${geometry}\n${app}</script>`)
- .replace('<meta property="og:type" content="website" />',`<meta property="og:type" content="website" />\n  <meta property="og:url" content="${canonical}" />\n  <link rel="canonical" href="${canonical}" />`);
+ .replace('<script type="module" src="/app.js"></script>',`<script type="module">${geometry}\n${app}</script>`);
 if(!inlined.includes(gaId)) inlined=inlined.replace('</head>',`${ga}\n</head>`);
 await fs.writeFile(path.join(dist,'index.html'),inlined);
 await fs.writeFile(path.join(dist,'package.json'),JSON.stringify({name:'gauley-release-live',private:true,type:'module',engines:{node:'22.x'}},null,2));

@@ -6,4 +6,7 @@ assert.match(html,/https:\/\/www\.googletagmanager\.com\/gtag\/js\?id=G-Y5D2V2W7
 assert.match(html,/https:\/\/chrisizworski\.com\/national-tools\/gauley-release-live\//,'canonical public route missing');
 assert.match(html,/getJSON\('\.\/api\/live'\)/,'mounted live API path is not relative');
 assert.match(html,/getJSON\('\.\/api\/history'\)/,'mounted history API path is not relative');
+for (const marker of ['rel="canonical"', 'property="og:url"']) {
+  assert.equal(html.split(marker).length - 1,1,'Expected one '+marker);
+}
 console.log('analytics/public-route gate: PASS');
